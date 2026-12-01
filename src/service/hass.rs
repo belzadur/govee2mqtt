@@ -307,6 +307,22 @@ struct HassLightCommand {
     brightness: Option<u8>,
 }
 
+/// belzadur (-b5): Over the Platform API (cloud), setting brightness or
+/// colour on a light that is off does not reliably power it on: on
+/// 2026-12-01 an H605C accepted brightness + colour temperature with
+/// "success" and stayed off, while the same command had powered it on on
+/// the days before. Upstream only sends the power-on when no attribute is
+/// given. For lights without a LAN path we therefore send the power-on
+/// explicitly first. LAN lights keep the upstream behaviour unchanged.
+fn needs_explicit_power_on(is_light: bool, has_lan: bool, command: &HassLightCommand) -> bool {
+    is_light
+        && !has_lan
+        && command.state != "OFF"
+        && (command.brightness.is_some()
+            || command.color.is_some()
+            || command.color_temp.is_some())
+}
+
 /// HASS is sending a command to a light
 async fn mqtt_light_command(
     Payload(payload): Payload<String>,
@@ -334,6 +350,14 @@ async fn mqtt_light_command(
         }
     } else {
         let mut power_on = true;
+
+        if needs_explicit_power_on(is_light, device.lan_device.is_some(), &command) {
+            log::info!("{device}: cloud-only light, sending power on before attributes");
+            state
+                .device_light_power_on(&device, true)
+                .await
+                .context("mqtt_light_command: state.device_light_power_on (cloud-only)")?;
+        }
 
         if let Some(brightness) = command.brightness {
             state
@@ -814,6 +838,34 @@ mod tests {
     #[test]
     fn test_camel_case_empty() {
         assert_eq!(camel_case_to_space_separated(""), "");
+    }
+
+    fn light_cmd(payload: &str) -> HassLightCommand {
+        serde_json::from_str(payload).unwrap()
+    }
+
+    #[test]
+    fn test_explicit_power_on_cloud_only_light() {
+        // The Lounge scene command for the Ambilight (H605C, cloud only)
+        let cmd = light_cmd(r#"{"state":"ON","brightness":70,"color_temp":420}"#);
+        assert!(needs_explicit_power_on(true, false, &cmd));
+        let cmd = light_cmd(r#"{"state":"ON","color":{"r":1,"g":2,"b":3}}"#);
+        assert!(needs_explicit_power_on(true, false, &cmd));
+    }
+
+    #[test]
+    fn test_no_explicit_power_on_otherwise() {
+        let cmd = light_cmd(r#"{"state":"ON","brightness":1}"#);
+        // LAN light (e.g. H60A6 night light): unchanged upstream behaviour
+        assert!(!needs_explicit_power_on(true, true, &cmd));
+        // not primarily a light
+        assert!(!needs_explicit_power_on(false, false, &cmd));
+        // plain ON already sends the power-on upstream
+        assert!(!needs_explicit_power_on(true, false, &light_cmd(r#"{"state":"ON"}"#)));
+        // OFF never
+        assert!(!needs_explicit_power_on(true, false, &light_cmd(r#"{"state":"OFF"}"#)));
+        // scene only
+        assert!(!needs_explicit_power_on(true, false, &light_cmd(r#"{"state":"ON","effect":"Night"}"#)));
     }
 
     #[test]

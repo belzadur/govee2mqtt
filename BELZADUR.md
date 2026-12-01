@@ -21,6 +21,12 @@ wieder an (wez/govee2mqtt#747). Danach nur eine LAN-Statusabfrage, damit HA "aus
 (Ein, Helligkeit, Farbe) bleibt LAN. `lan_turn_off_reboots_device` in `src/service/state.rs`; wieder
 entfernen, sobald Govee die Firmware repariert.
 
+Ab `-b5` (01.12.2026): Lampen ohne LAN-Weg (nur Cloud, z. B. Ambilight H605C) bekommen bei "Ein" mit
+Helligkeit oder Farbe zuerst ausdruecklich den Einschaltbefehl. wez schickt ihn dann nicht und verlaesst sich
+darauf, dass die Lampe die Helligkeit als "ein" versteht; am 01.12.2026 tat die H605C das nicht (Cloud
+"success", Lampe blieb aus). `needs_explicit_power_on` in `src/service/hass.rs`. LAN-Lampen (Schlaflicht H60A6)
+unveraendert.
+
 Zweig `main` bleibt der unveraenderte Stand von wez.
 
 App-Quelle in HA: `https://github.com/belzadur/govee2mqtt#belzadur`.
